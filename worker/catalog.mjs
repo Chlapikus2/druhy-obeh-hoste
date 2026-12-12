@@ -48,9 +48,15 @@ async function session(req,env){
  return +expiry>now&&+expiry<=now+TIME&&await crypto.subtle.verify('HMAC',await loginKey(env),unhex(sig),enc.encode(expiry+'.'+nonce));
 }
 const cookie=(value,age)=>COOKIE+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Strict';
-const loginPage=(failed=false)=>response(`<!doctype html><html lang="cs"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Druhý oběh · Přihlášení</title><link rel="stylesheet" href="/login.css"><main><p>RUČNÍ VÝBĚR Z DRUHÉ RUKY</p><h1>Druhý oběh</h1><p>Pro vstup do katalogu pro hosty zadej heslo z pozvánky.</p><form method="post" action="/login"><label>Heslo <input type="password" name="password" autocomplete="current-password" maxlength="128" required></label><button>Otevřít katalog</button>${failed?'<p role="alert">Heslo nesedí. Zkus ho znovu.</p>':''}</form></main></html>`,failed?401:200,{'Content-Type':'text/html; charset=utf-8'});
+const loginPage=(failed=false)=>response(`<!doctype html><html lang="cs"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Druhý oběh · Přihlášení</title><link rel="stylesheet" href="/login.css"><main><p>RUČNÍ VÝBĚR Z DRUHÉ RUKY</p><h1>Druhý oběh</h1><p>Pro vstup do katalogu pro hosty zadej heslo z pozvánky.</p><form method="post" action="/login"><label>Heslo <input type="password" name="password" autocomplete="current-password" maxlength="128" required></label><button>Otevřít katalog</button>${failed?'<p role="alert">Heslo nesedí. Zkus ho znovu.</p>':''}</form></main></html>`,failed?401:200,{'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'same-origin'});
+const sameSitePost=(req,u)=>{
+ if(req.method!=='POST')return false;
+ const origin=req.headers.get('origin');
+ if(origin===u.origin)return true;
+ return (!origin||origin==='null')&&req.headers.get('sec-fetch-site')==='same-origin';
+};
 async function login(req,env,u){
- if(req.method!=='POST'||req.headers.get('origin')!==u.origin)return response('Not found',404);
+ if(!sameSitePost(req,u))return response('Not found',404);
  if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers.get('content-type')||''))return loginPage(true);
  const reader=req.body?.getReader();
  if(!reader)return loginPage(true);
@@ -93,7 +99,7 @@ export function makeWorker(assets){
     return a?response(Uint8Array.from(atob(a[1]),c=>c.charCodeAt(0)),200,{'Content-Type':a[0]}):response('Not found',404);
    }
    if(!await session(req,env))return u.pathname==='/'&&req.method==='GET'?loginPage():json({error:'login_required'},401);
-   if(u.pathname==='/logout'&&req.method==='POST'&&req.headers.get('origin')===u.origin)return response(null,303,{Location:'/', 'Set-Cookie':cookie('',0)});
+   if(u.pathname==='/logout'&&sameSitePost(req,u))return response(null,303,{Location:'/', 'Set-Cookie':cookie('',0)});
    if(!['GET','HEAD'].includes(req.method))return response('Method not allowed',405);
    if(u.pathname==='/api/catalog'){
     const state=await env.CATALOG.get(KEY);const data=state?await state.json():EMPTY;

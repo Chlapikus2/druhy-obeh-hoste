@@ -1,6 +1,6 @@
 const KEY='guest-catalog.json';
 const EMPTY={checkedAt:null,items:[],leads:[]};
-const categories=new Set(['Bundy','Boty','Outdoor','Oblečení','Doplňky','Bydlení','Elektronika','Knihy a média','Sběratelství','Sport','Ostatní']);
+const categories=new Set(['Bundy','Mikiny','Trička','Kalhoty','Boty','Outdoor','Oblečení','Doplňky','Bydlení','Elektronika','Knihy a média','Sběratelství','Sport','Ostatní']);
 const baseHeaders={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; img-src 'self' https://*.vinted.net; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"};
 const response=(body,status=200,extra={})=>new Response(body,{status,headers:{...baseHeaders,...extra}});
 const json=(value,status=200)=>response(JSON.stringify(value),status,{'Content-Type':'application/json; charset=utf-8'});
@@ -102,8 +102,15 @@ async function refillStatus(storage){
  return {requestedAt,checkedAt};
 }
 
-// Edit this list to change what gets searched. [query, category]
-const SEARCHES=[['carhartt bunda','Bundy'],['salomon boty','Boty'],['patagonia','Outdoor'],['ralph lauren','Oblečení'],['kožená kabelka','Doplňky'],['lego','Sběratelství']];
+// Edit to change what gets searched: category -> search terms, used in turn.
+const SEARCHES={
+ 'Bundy':['bunda','carhartt bunda','the north face bunda'],
+ 'Mikiny':['mikina','carhartt mikina','nike mikina'],
+ 'Trička':['tričko','carhartt tričko','ralph lauren tričko'],
+ 'Kalhoty':['kalhoty','carhartt kalhoty','levis džíny'],
+ 'Boty':['boty','salomon boty','new balance boty'],
+ 'Doplňky':['kabelka','batoh','čepice'],
+};
 const FOUND_KEY='found.json';
 const entities={quot:'"',amp:'&','#x27':"'",'#39':"'",lt:'<',gt:'>'};
 export function parseSearch(html,cat,verifiedAt=new Date().toISOString()){
@@ -118,22 +125,28 @@ export function parseSearch(html,cat,verifiedAt=new Date().toISOString()){
  }
  return [...found.values()];
 }
-async function readFound(storage){const s=await storage.get(FOUND_KEY);return s?await s.json():{leads:[],turn:0,next:0,failed:false};}
+async function readFound(storage){const s=await storage.get(FOUND_KEY);return s?await s.json():{leads:[],turns:{},next:0,failed:false};}
 // One results page per call. Returns the number of new listings, or null while waiting between calls.
-async function searchMore(storage){
+async function searchMore(storage,pick){
  const state=await readFound(storage);
  if(Date.now()<state.next)return state.failed?0:null;
- await storage.put(FOUND_KEY,JSON.stringify({...state,next:Date.now()+20e3}));
- const [query,cat]=SEARCHES[state.turn%SEARCHES.length],page=Math.floor(state.turn/SEARCHES.length)%20+1;
+ await storage.put(FOUND_KEY,JSON.stringify({...state,next:Date.now()+5e3}));
+ const turns={...state.turns},names=Object.keys(SEARCHES);
+ // Without a chosen category, take the categories one after another.
+ const cat=Object.hasOwn(SEARCHES,pick)?pick:names[(turns.all=(turns.all??-1)+1)%names.length];
+ const turn=turns[cat]??0,terms=SEARCHES[cat],query=terms[turn%terms.length],page=Math.floor(turn/terms.length)%20+1;
+ turns[cat]=turn+1;
  let fresh=[];
  try{
   const r=await fetch('https://www.vinted.cz/catalog?search_text='+encodeURIComponent(query)+'&page='+page,{headers:{'User-Agent':'DruhyObeh/1.0','Accept-Language':'cs'},signal:AbortSignal.timeout(15e3)});
   if(r.ok)fresh=parseSearch(await r.text(),cat);
  }catch{/* treated as an empty result below */}
  const ids=new Set(state.leads.map(x=>x.id));
- const added=fresh.filter(x=>!ids.has(x.id));
+ // A relisted copy (same title and price) counts as already seen.
+ const twins=new Set(state.leads.map(x=>x.name+'|'+x.price));
+ const added=fresh.filter(x=>{const twin=x.name+'|'+x.price;if(ids.has(x.id)||twins.has(twin))return false;twins.add(twin);return true;});
  // A block or an empty page pauses searching for 30 minutes instead of retrying.
- await storage.put(FOUND_KEY,JSON.stringify({leads:[...state.leads,...added].slice(-300),turn:state.turn+1,next:Date.now()+(fresh.length?20e3:30*60e3),failed:!fresh.length}));
+ await storage.put(FOUND_KEY,JSON.stringify({leads:[...state.leads,...added].slice(-300),turns,next:Date.now()+(fresh.length?5e3:30*60e3),failed:!fresh.length}));
  return added.length;
 }
 
@@ -158,8 +171,9 @@ export function makeWorker(assets){
    if(!await session(req,env))return u.pathname==='/'&&req.method==='GET'?loginPage():json({error:'login_required'},401);
    if(u.pathname==='/api/refill'&&req.method==='POST'){
     if(!sameSitePost(req,u)||req.headers.get('content-type')!=='application/json')return response('Not found',404);
+    let pick;try{pick=JSON.parse((await req.text()).slice(0,200)).cat;}catch{/* no category chosen */}
     const marker=await markRefill(env.CATALOG);
-    return json({...marker,found:await searchMore(env.CATALOG)},202);
+    return json({...marker,found:await searchMore(env.CATALOG,pick)},202);
    }
    if(u.pathname==='/logout'&&sameSitePost(req,u))return response(null,303,{Location:'/', 'Set-Cookie':cookie('',0)});
    if(!['GET','HEAD'].includes(req.method))return response('Method not allowed',405);

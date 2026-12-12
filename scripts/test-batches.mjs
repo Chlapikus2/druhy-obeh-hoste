@@ -38,3 +38,12 @@ await runInNewContext(source+`;(async()=>{
  assert.equal(posts(),2,'new catalog allows the next request');
 })()`,{assert,Intl,fetch,posts:()=>posts,nextRound:()=>round++});
 console.log('A delivered catalog unlocks the next refill request');
+
+await runInNewContext(source+`;
+ const two=[['1','Bundy'],['2','Mikiny']].map(([id,cat])=>({id:'30000'+id,cat,remotePhotos:['x'],sold:false}));
+ pick='Mikiny';
+ assert.equal(queue(two).map(x=>x.id).join(),'300002');
+ pick='Vše';
+ assert.equal(queue(two).length,2);
+`,{assert,Intl});
+console.log('Deck shows only the chosen category');

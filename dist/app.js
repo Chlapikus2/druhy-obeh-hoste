@@ -6,6 +6,8 @@ try{data.push(...JSON.parse(localStorage.getItem('druhy-obeh-hoste-items')||'[]'
 const photoFor=x=>x.remotePhotos||[];
 const money=new Intl.NumberFormat('cs-CZ',{style:'currency',currency:'CZK',maximumFractionDigits:0});
 const $=id=>document.getElementById(id);
+let pick='Vše';
+try{pick=localStorage.getItem('druhy-obeh-hoste-pick')||'Vše';}catch{}
 let category='Vše',fav=new Set(),skips=new Set(),mode='swipe',history=[],frame=0,reacting=false;
 try{skips=new Set(JSON.parse(localStorage.getItem('druhy-obeh-hoste-skips')||'[]'));}catch{}
 try{fav=new Set(JSON.parse(localStorage.getItem('druhy-obeh-hoste-saved')||'[]'));}catch{}
@@ -52,10 +54,10 @@ function visibleBatch(deck){
  return batch.map(id=>byId.get(id));
 }
 async function requestRefill(){
- if(!feedReady||Date.now()-lastRefill<20e3||document.hidden)return;
+ if(!feedReady||Date.now()-lastRefill<5e3||document.hidden)return;
  lastRefill=Date.now();
  try{
-  const response=await fetch('/api/refill',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}'});
+  const response=await fetch('/api/refill',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({cat:pick})});
   if(!response.ok)throw Error('refill');
   const {found}=await response.json();
   refillState=found===0?'Vinted teď nic nového neposlal. Zkusím to znovu později.':'Hledám další nabídky na Vinted, za chvíli se objeví.';
@@ -94,7 +96,7 @@ function queue(items){
  const skipped=new Set([...skips].filter(id=>typeof id==='string').map(itemNumber)), seen=new Set();
  return items.filter(x=>{
   const id=itemNumber(x.id);
-  if(x.sold||!photoFor(x).length||fav.has(id)||skipped.has(id)||seen.has(id))return false;
+  if(x.sold||(pick!=='Vše'&&x.cat!==pick)||!photoFor(x).length||fav.has(id)||skipped.has(id)||seen.has(id))return false;
   seen.add(id);return true;
  });
 }
@@ -184,7 +186,11 @@ if(typeof document!=='undefined'){
  $('undo').onclick=()=>{if(reacting)return;const last=history.pop();if(!last)return;if(last.action==='like')chooseFavorite(last.id,false);else skips.delete(last.id);batch=[itemNumber(last.id),...batch.filter(id=>id!==itemNumber(last.id))].slice(0,batchSize);frame=0;storeChoices();renderDeck();$('sw-status').textContent='Poslední volba vrácena.';};
  document.addEventListener('keydown',e=>{if($('photo-dialog').open||mode!=='swipe'||e.repeat||e.ctrlKey||e.altKey||e.metaKey||!['ArrowLeft','ArrowRight'].includes(e.key))return;e.preventDefault();decide(e.key==='ArrowRight'?'like':'skip');});
  document.addEventListener('click',e=>{const b=e.target.closest('button.listing-copy');if(b)copyListing(b);});
- installZoom();storeChoices();showMode('swipe');loadDaily();
+ const showPick=()=>document.querySelectorAll('[data-pick]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pick===pick)));
+ document.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{pick=b.dataset.pick;try{localStorage.setItem('druhy-obeh-hoste-pick',pick);}catch{}batch=[];frame=0;lastRefill=0;refillState='';showPick();renderDeck();});
+ // A second open tab must not bring back, or overwrite, what was skipped in this one.
+ window.addEventListener('storage',()=>{try{skips=new Set(JSON.parse(localStorage.getItem('druhy-obeh-hoste-skips')||'[]'));fav=new Set(JSON.parse(localStorage.getItem('druhy-obeh-hoste-saved')||'[]'));}catch{}$('like-count').textContent=fav.size;if(mode==='swipe')renderDeck();else refresh();});
+ installZoom();storeChoices();showPick();showMode('swipe');loadDaily();
  window.setInterval(()=>{if(!document.hidden&&mode==='swipe')void loadDaily();},30000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void loadDaily();});
 }

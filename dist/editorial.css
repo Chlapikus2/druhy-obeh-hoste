@@ -91,3 +91,5 @@ button:hover,a.link:hover{outline:2px solid currentColor;outline-offset:2px}
 #zoom-reset{min-width:75px;font:650 .9rem var(--mono)}
 .zoom-help{margin:0;padding:0 12px max(11px,env(safe-area-inset-bottom));text-align:center;font:.8rem/1.35 var(--mono);color:#e0e0e0}
 .listing-links{display:inline-flex;flex-wrap:wrap;align-items:center;gap:7px;max-width:100%}.listing-links .link,.listing-copy{min-height:44px}.listing-copy{padding:7px 10px;font-size:.86rem}.copy-feedback{flex-basis:100%;font-size:.875rem;color:var(--muted)}.copy-feedback:empty{display:none}.copy-feedback input{width:100%;margin-top:5px}
+
+#picks{margin-bottom:10px}

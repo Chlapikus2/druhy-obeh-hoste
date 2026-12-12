@@ -90,8 +90,8 @@ async function ingest(req,env){
 
 const REFILL_KEY='refill-request.json';
 async function markRefill(storage){
- const old=await storage.get(REFILL_KEY);const prior=old?await old.json():null;
- if(prior?.requestedAt&&Date.now()-Date.parse(prior.requestedAt)<30*60e3)return prior;
+ const {requestedAt,checkedAt}=await refillStatus(storage);
+ if(requestedAt&&Date.now()-Date.parse(requestedAt)<30*60e3&&!(Date.parse(checkedAt)>=Date.parse(requestedAt)))return {requestedAt};
  const next={requestedAt:new Date().toISOString()};
  await storage.put(REFILL_KEY,JSON.stringify(next));return next;
 }

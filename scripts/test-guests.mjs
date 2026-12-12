@@ -61,3 +61,10 @@ const t=String(Math.floor(Date.now()/1000));
 const sig=createHmac('sha256',env.CATALOG_SYNC_KEY).update('refill-status:v1:'+t).digest('hex');
 assert.deepEqual(await (await request('/api/refill',{headers:{'X-Catalog-Timestamp':t,'X-Catalog-Signature':sig}})).json(),{requestedAt,checkedAt:now});
 assert.equal((await request('/api/sync',{method:'POST',headers:{'content-type':'application/json','X-Catalog-Timestamp':t,'X-Catalog-Signature':sig},body:JSON.stringify(fixture)})).status,404);
+
+assert.equal((await (await request('/api/refill',guestRefill)).json()).requestedAt,requestedAt,'pending request is not duplicated');
+const delivered=JSON.stringify({...fixture,checkedAt:new Date(Date.parse(requestedAt)+1).toISOString()});
+assert.equal((await request('/api/sync',{method:'POST',headers:sync(delivered),body:delivered})).status,200);
+await new Promise(done=>setTimeout(done,5));
+assert.notEqual((await (await request('/api/refill',guestRefill)).json()).requestedAt,requestedAt,'fulfilled request does not block the next one');
+console.log('Refill request reopens after delivery');

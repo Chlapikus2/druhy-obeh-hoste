@@ -20,3 +20,21 @@ for(let i=10;i<22;i++)skips.add(sample[i].id);
 assert.equal(selected().length,0);
 `,{assert,Intl});
 console.log('10 → 10 without recycling or clearing likes; renamed ids skipped');
+
+let posts=0, round=0;
+const listing=i=>({id:(200000+i)+'-sample',photos:['https://images1.vinted.net/sample'],verifiedAt:'2026-01-01T00:00:00Z',lead:true});
+const fetch=async url=>{
+ if(url==='/api/refill'){posts++;return {ok:true};}
+ return {ok:true,json:async()=>({checkedAt:null,items:[],leads:[listing(round)]})};
+};
+await runInNewContext(source+`;(async()=>{
+ globalThis.document={hidden:false,getElementById:()=>null};
+ renderDeck=()=>{};
+ await loadDaily();await requestRefill();await requestRefill();
+ assert.equal(posts(),1,'no repeat while waiting');
+ nextRound();await loadDaily();
+ assert.equal(refillState,'','stale queue message cleared');
+ await requestRefill();
+ assert.equal(posts(),2,'new catalog allows the next request');
+})()`,{assert,Intl,fetch,posts:()=>posts,nextRound:()=>round++});
+console.log('A delivered catalog unlocks the next refill request');

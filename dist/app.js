@@ -74,6 +74,7 @@ async function loadDaily(){
   if(feedReady&&feedRevision===revision){if(mode==='swipe'&&queue(data).length<=2)void requestRefill();return;}
   if(!feedReady&&!history.length)batch=[];
   feedReady=true;feedRevision=revision;
+  lastRefill=0;refillState='';
   const numbers=new Set(listings.map(x=>itemNumber(x.id)));
   const savedBase=initialListings.filter(x=>!numbers.has(itemNumber(x.id)));
   const existing=new Set(savedBase.map(x=>itemNumber(x.id)));

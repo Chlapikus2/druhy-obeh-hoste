@@ -1,6 +1,6 @@
 const KEY='guest-catalog.json';
 const EMPTY={checkedAt:null,items:[],leads:[]};
-const categories=new Set(['Bundy','Boty','Outdoor','Oblečení','Doplňky']);
+const categories=new Set(['Bundy','Boty','Outdoor','Oblečení','Doplňky','Bydlení','Elektronika','Knihy a média','Sběratelství','Sport','Ostatní']);
 const baseHeaders={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; img-src 'self' https://*.vinted.net; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"};
 const response=(body,status=200,extra={})=>new Response(body,{status,headers:{...baseHeaders,...extra}});
 const json=(value,status=200)=>response(JSON.stringify(value),status,{'Content-Type':'application/json; charset=utf-8'});
@@ -15,7 +15,7 @@ export function projectCatalog(input){
  if(!input||!Array.isArray(input.items)||!Array.isArray(input.leads)||input.items.length>100||input.leads.length>100||!(input.checkedAt===null||date(input.checkedAt)))throw Error('catalog');
  const numbers=new Set();
  const item=(x,lead)=>{
-  if(!x||typeof x.id!=='string'||!/^\d{6,18}(?:-[a-z0-9-]{1,160})?$/.test(x.id)||!categories.has(x.cat)||!text(x.name,100)||!text(x.meta,120)||!text(x.proof,400)||!money(x.price)||x.price<1||!date(x.verifiedAt)||!Array.isArray(x.photos)||!x.photos.length||x.photos.length>3||!x.photos.every(v=>link(v,/^images\d*\.vinted\.net$/)))throw Error('listing');
+  if(!x||typeof x.id!=='string'||!/^\d{6,18}(?:-[a-z0-9-]{1,160})?$/.test(x.id)||!categories.has(x.cat)||!text(x.name,100)||!text(x.meta,120)||!text(x.proof,400)||!money(x.price)||x.price<1||!date(x.verifiedAt)||!Array.isArray(x.photos)||!x.photos.length||x.photos.length>20||!x.photos.every(v=>link(v,/^images\d*\.vinted\.net$/)))throw Error('listing');
   const number=x.id.split('-')[0];
   if(numbers.has(number))throw Error('duplicate');
   numbers.add(number);
@@ -76,7 +76,7 @@ async function ingest(req,env){
  if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')||''))return json({error:'json_required'},415);
  const reader=req.body?.getReader();
  if(!reader)return json({error:'missing_body'},400);
- let size=0;const chunks=[];for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>262144){await reader.cancel();return json({error:'too_large'},413);}chunks.push(value);}
+ let size=0;const chunks=[];for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>3145728){await reader.cancel();return json({error:'too_large'},413);}chunks.push(value);}
  const raw=new Uint8Array(size);let offset=0;for(const c of chunks){raw.set(c,offset);offset+=c.length;}
  const payload=new TextDecoder('utf-8',{fatal:true}).decode(raw);
  const key=await crypto.subtle.importKey('raw',enc.encode(env.CATALOG_SYNC_KEY),{name:'HMAC',hash:'SHA-256'},false,['verify']);

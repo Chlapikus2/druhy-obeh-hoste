@@ -44,3 +44,9 @@ assert.equal(projectCatalog(fixture).favorites,undefined);
 assert.equal((await request('/api/sync',{method:'POST',headers:sync(JSON.stringify({...fixture,checkedAt:null})),body:JSON.stringify({...fixture,checkedAt:null})})).status,409);
 assert.throws(()=>projectCatalog({...fixture,leads:[{...fixture.leads[0],photos:['https://images1.vinted.net.attacker.example/test.webp']}]}));
 console.log('Guest auth, isolated writes, read-only catalog and data minimization verified');
+
+const many=Array.from({length:20},(_,i)=>'https://images1.vinted.net/photo-'+i+'.webp');
+assert.equal(projectCatalog({...fixture,leads:[{...fixture.leads[0],photos:many}]}).leads[0].photos.length,20);
+assert.throws(()=>projectCatalog({...fixture,leads:[{...fixture.leads[0],photos:[...many,'https://images1.vinted.net/extra.webp']}]}));
+
+assert.equal(projectCatalog({...fixture,leads:[{...fixture.leads[0],cat:'Elektronika'}]}).leads[0].cat,'Elektronika');

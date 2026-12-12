@@ -1,6 +1,8 @@
 'use strict';
 const base='https://www.vinted.cz/items/';
 const data=[];
+// Liked listings are kept here so they survive after they leave the feed.
+try{data.push(...JSON.parse(localStorage.getItem('druhy-obeh-hoste-items')||'[]').map(x=>({...x,sold:true,savedArchive:true,date:'Uložený kousek · dostupnost znovu ověř na Vinted'})));}catch{}
 const photoFor=x=>x.remotePhotos||[];
 const money=new Intl.NumberFormat('cs-CZ',{style:'currency',currency:'CZK',maximumFractionDigits:0});
 const $=id=>document.getElementById(id);
@@ -50,14 +52,15 @@ function visibleBatch(deck){
  return batch.map(id=>byId.get(id));
 }
 async function requestRefill(){
- if(!feedReady||Date.now()-lastRefill<45*60e3||document.hidden)return;
+ if(!feedReady||Date.now()-lastRefill<20e3||document.hidden)return;
  lastRefill=Date.now();
  try{
   const response=await fetch('/api/refill',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}'});
   if(!response.ok)throw Error('refill');
-  refillState='Další výběr je ve frontě. Jakmile budou nové nabídky ověřené, objeví se tu samy.';
+  const {found}=await response.json();
+  refillState=found===0?'Vinted teď nic nového neposlal. Zkusím to znovu později.':'Hledám další nabídky na Vinted, za chvíli se objeví.';
+  if(found)void loadDaily();
  }catch{
-  lastRefill=Date.now()-44*60e3;
   refillState='Požadavek se teď nepodařilo odeslat. Web to zkusí znovu.';
  }
  const status=$('refill-status');if(status)status.textContent=refillState;
@@ -101,7 +104,7 @@ function chooseFavorite(id,saved){
  storeChoices();
 }
 function storeChoices(){
- try{localStorage.setItem('druhy-obeh-hoste-saved',JSON.stringify([...fav]));localStorage.setItem('druhy-obeh-hoste-skips',JSON.stringify([...skips]));}catch{}
+ try{localStorage.setItem('druhy-obeh-hoste-saved',JSON.stringify([...fav]));localStorage.setItem('druhy-obeh-hoste-skips',JSON.stringify([...skips]));localStorage.setItem('druhy-obeh-hoste-items',JSON.stringify(data.filter(x=>fav.has(itemNumber(x.id)))));}catch{}
  $('like-count').textContent=fav.size;
 }
 function showMode(next){

@@ -102,6 +102,41 @@ async function refillStatus(storage){
  return {requestedAt,checkedAt};
 }
 
+// Edit this list to change what gets searched. [query, category]
+const SEARCHES=[['carhartt bunda','Bundy'],['salomon boty','Boty'],['patagonia','Outdoor'],['ralph lauren','Oblečení'],['kožená kabelka','Doplňky'],['lego','Sběratelství']];
+const FOUND_KEY='found.json';
+const entities={quot:'"',amp:'&','#x27':"'",'#39':"'",lt:'<',gt:'>'};
+export function parseSearch(html,cat,verifiedAt=new Date().toISOString()){
+ const found=new Map();
+ for(const [tag,id] of html.matchAll(/<img [^>]*data-testid="product-item-id-(\d+)--image--img"[^>]*>/g)){
+  const attr=name=>(tag.match(new RegExp(' '+name+'="([^"]*)"'))?.[1]||'').replace(/&(quot|amp|#x27|#39|lt|gt);/g,(_,e)=>entities[e]);
+  const m=attr('alt').match(/^(.*?)(?:, značka: ([^,]*))?(?:, stav: ([^,]*))?(?:, velikost: ([^,]*))?, [\d\s.]+ Kč, ([\d\s.]+) Kč$/);
+  if(!m)continue;
+  const [,title,brand,condition,size,total]=m;
+  const lead={id,cat,name:title.trim().slice(0,100),meta:[brand,size,condition].filter(Boolean).join(' · ').slice(0,120)||'Vinted',proof:'Nalezeno automatickým hledáním. Stav ani pravost nikdo neověřil.',price:Math.round(Number(total.replace(/\s/g,''))),verifiedAt,photos:[attr('src')]};
+  try{found.set(id,projectCatalog({checkedAt:null,items:[],leads:[lead]}).leads[0]);}catch{/* skip a listing that fails validation */}
+ }
+ return [...found.values()];
+}
+async function readFound(storage){const s=await storage.get(FOUND_KEY);return s?await s.json():{leads:[],turn:0,next:0,failed:false};}
+// One results page per call. Returns the number of new listings, or null while waiting between calls.
+async function searchMore(storage){
+ const state=await readFound(storage);
+ if(Date.now()<state.next)return state.failed?0:null;
+ await storage.put(FOUND_KEY,JSON.stringify({...state,next:Date.now()+20e3}));
+ const [query,cat]=SEARCHES[state.turn%SEARCHES.length],page=Math.floor(state.turn/SEARCHES.length)%20+1;
+ let fresh=[];
+ try{
+  const r=await fetch('https://www.vinted.cz/catalog?search_text='+encodeURIComponent(query)+'&page='+page,{headers:{'User-Agent':'DruhyObeh/1.0','Accept-Language':'cs'},signal:AbortSignal.timeout(15e3)});
+  if(r.ok)fresh=parseSearch(await r.text(),cat);
+ }catch{/* treated as an empty result below */}
+ const ids=new Set(state.leads.map(x=>x.id));
+ const added=fresh.filter(x=>!ids.has(x.id));
+ // A block or an empty page pauses searching for 30 minutes instead of retrying.
+ await storage.put(FOUND_KEY,JSON.stringify({leads:[...state.leads,...added].slice(-300),turn:state.turn+1,next:Date.now()+(fresh.length?20e3:30*60e3),failed:!fresh.length}));
+ return added.length;
+}
+
 export function makeWorker(assets){
  return {async fetch(req,env){
   const u=new URL(req.url);
@@ -123,14 +158,17 @@ export function makeWorker(assets){
    if(!await session(req,env))return u.pathname==='/'&&req.method==='GET'?loginPage():json({error:'login_required'},401);
    if(u.pathname==='/api/refill'&&req.method==='POST'){
     if(!sameSitePost(req,u)||req.headers.get('content-type')!=='application/json')return response('Not found',404);
-    return json(await markRefill(env.CATALOG),202);
+    const marker=await markRefill(env.CATALOG);
+    return json({...marker,found:await searchMore(env.CATALOG)},202);
    }
    if(u.pathname==='/logout'&&sameSitePost(req,u))return response(null,303,{Location:'/', 'Set-Cookie':cookie('',0)});
    if(!['GET','HEAD'].includes(req.method))return response('Method not allowed',405);
    if(u.pathname==='/api/catalog'){
     const state=await env.CATALOG.get(KEY);const data=state?await state.json():EMPTY;
     if(req.method==='HEAD')return response(null,200,{'Content-Type':'application/json'});
-    return json({checkedAt:data.checkedAt,items:data.items.filter(x=>Date.parse(x.verifiedAt)>Date.now()-7*864e5),leads:data.leads.filter(x=>Date.parse(x.verifiedAt)>Date.now()-2*864e5)});
+    const known=new Set([...data.items,...data.leads].map(x=>x.id.split('-')[0]));
+    const leads=[...data.leads,...(await readFound(env.CATALOG)).leads.filter(x=>!known.has(x.id))];
+    return json({checkedAt:data.checkedAt,items:data.items.filter(x=>Date.parse(x.verifiedAt)>Date.now()-7*864e5),leads:leads.filter(x=>Date.parse(x.verifiedAt)>Date.now()-2*864e5)});
    }
    const asset=Object.hasOwn(assets,u.pathname==='/'?'/index.html':u.pathname)?assets[u.pathname==='/'?'/index.html':u.pathname]:null;
    if(!asset)return response('Not found',404);

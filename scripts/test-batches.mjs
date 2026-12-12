@@ -24,7 +24,7 @@ console.log('10 → 10 without recycling or clearing likes; renamed ids skipped'
 let posts=0, round=0;
 const listing=i=>({id:(200000+i)+'-sample',photos:['https://images1.vinted.net/sample'],verifiedAt:'2026-01-01T00:00:00Z',lead:true});
 const fetch=async url=>{
- if(url==='/api/refill'){posts++;return {ok:true};}
+ if(url==='/api/refill'){posts++;return {ok:true,json:async()=>({found:null})};}
  return {ok:true,json:async()=>({checkedAt:null,items:[],leads:[listing(round)]})};
 };
 await runInNewContext(source+`;(async()=>{

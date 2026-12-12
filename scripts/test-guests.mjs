@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {createHash,createHmac} from 'node:crypto';
-import {makeWorker,projectCatalog} from '../worker/catalog.mjs';
+import {makeWorker,projectCatalog,parseSearch} from '../worker/catalog.mjs';
+const card=(id,alt)=>`<img src="https://images1.vinted.net/t/${id}.webp?s=a" alt="${alt}" class="c" data-testid="product-item-id-${id}--image--img"/>`;
+const page=card(700001,'Bunda, zimní &quot;M&quot;, značka: Carhartt, stav: Dobrý, velikost: M, 1104.17 Kč, 1177.38 Kč')+card(700002,'Bez ceny')+card(700003,'&lt;b&gt;, 10.00 Kč, 20.00 Kč');
+let searches=0;
+globalThis.fetch=async()=>{searches++;return new Response(page);};
 const store=new Map();
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const env={GUEST_PASSWORD_SHA256:hash('test-guest-long'),CATALOG_SYNC_KEY:'test-sync-key-32-chars-123456789ab',CATALOG:{
@@ -68,3 +72,15 @@ assert.equal((await request('/api/sync',{method:'POST',headers:sync(delivered),b
 await new Promise(done=>setTimeout(done,5));
 assert.notEqual((await (await request('/api/refill',guestRefill)).json()).requestedAt,requestedAt,'fulfilled request does not block the next one');
 console.log('Refill request reopens after delivery');
+
+const [parsed,...rest]=parseSearch(page,'Bundy');
+assert.equal(rest.length,0,'unparseable and unsafe listings are dropped');
+assert.deepEqual([parsed.name,parsed.meta,parsed.price],['Bunda, zimní "M"','Carhartt · M · Dobrý',1177]);
+assert.equal(searches,1,'repeated refills inside 20 s do not hit Vinted again');
+const shown=await (await request('/api/catalog',{headers:guest})).json();
+assert.ok(shown.leads.some(x=>x.id==='700001'),'found listings reach the catalog');
+store.delete('found.json');
+globalThis.fetch=async()=>new Response('blocked',{status:403});
+assert.equal((await (await request('/api/refill',guestRefill)).json()).found,0);
+assert.equal((await (await request('/api/refill',guestRefill)).json()).found,0,'a block pauses searching');
+console.log('Vinted search results are parsed, validated, rate limited and merged');

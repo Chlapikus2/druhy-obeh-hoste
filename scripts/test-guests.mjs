@@ -10,6 +10,11 @@ const env={GUEST_PASSWORD_SHA256:hash('test-guest-long'),CATALOG_SYNC_KEY:'test-
 const worker=makeWorker({'/index.html':['text/html',btoa('Catalog')],'/app.js':['application/javascript',btoa('example')]});
 const request=(path,opts,settings=env)=>worker.fetch(new Request('https://guest.example'+path,opts),settings);
 const login=password=>request('/login',{method:'POST',headers:{origin:'https://guest.example','content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({password})});
+const policyPost=(origin,site)=>request('/login',{method:'POST',headers:{...(origin===undefined?{}:{origin}),'sec-fetch-site':site,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({password:'test-guest-long'})});
+assert.equal((await policyPost('null','same-origin')).status,303);
+assert.equal((await policyPost(undefined,'same-origin')).status,303);
+assert.equal((await policyPost('null','cross-site')).status,404);
+assert.equal((await policyPost('https://unrelated.example','same-origin')).status,404);
 const signed=await login('test-guest-long');
 assert.equal(signed.status,303);
 const savedCookie=signed.headers.get('Set-Cookie');

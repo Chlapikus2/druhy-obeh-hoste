@@ -50,3 +50,14 @@ assert.equal(projectCatalog({...fixture,leads:[{...fixture.leads[0],photos:many}
 assert.throws(()=>projectCatalog({...fixture,leads:[{...fixture.leads[0],photos:[...many,'https://images1.vinted.net/extra.webp']}]}));
 
 assert.equal(projectCatalog({...fixture,leads:[{...fixture.leads[0],cat:'Elektronika'}]}).leads[0].cat,'Elektronika');
+const guestRefill={method:'POST',headers:{origin:'https://guest.example','Content-Type':'application/json',...guest},body:'{}'};
+assert.equal((await request('/api/refill',{...guestRefill,headers:{origin:'https://guest.example','Content-Type':'application/json'}})).status,401);
+assert.equal((await request('/api/refill',{...guestRefill,headers:{...guestRefill.headers,origin:'https://elsewhere.example'}})).status,404);
+const refill=await request('/api/refill',guestRefill);
+assert.equal(refill.status,202);
+const {requestedAt}=await refill.json();
+assert.equal((await request('/api/refill',{headers:guest})).status,404);
+const t=String(Math.floor(Date.now()/1000));
+const sig=createHmac('sha256',env.CATALOG_SYNC_KEY).update('refill-status:v1:'+t).digest('hex');
+assert.deepEqual(await (await request('/api/refill',{headers:{'X-Catalog-Timestamp':t,'X-Catalog-Signature':sig}})).json(),{requestedAt,checkedAt:now});
+assert.equal((await request('/api/sync',{method:'POST',headers:{'content-type':'application/json','X-Catalog-Timestamp':t,'X-Catalog-Signature':sig},body:JSON.stringify(fixture)})).status,404);

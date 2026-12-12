@@ -87,18 +87,44 @@ async function ingest(req,env){
  await env.CATALOG.put(KEY,JSON.stringify(next));
  return json({checkedAt:next.checkedAt,items:next.items.length,leads:next.leads.length});
 }
+
+const REFILL_KEY='refill-request.json';
+async function markRefill(storage){
+ const old=await storage.get(REFILL_KEY);const prior=old?await old.json():null;
+ if(prior?.requestedAt&&Date.now()-Date.parse(prior.requestedAt)<30*60e3)return prior;
+ const next={requestedAt:new Date().toISOString()};
+ await storage.put(REFILL_KEY,JSON.stringify(next));return next;
+}
+async function refillStatus(storage){
+ const [record,catalog]=await Promise.all([storage.get(REFILL_KEY),storage.get(KEY)]);
+ const {requestedAt}=record?await record.json():{requestedAt:null};
+ const {checkedAt}=catalog?await catalog.json():EMPTY;
+ return {requestedAt,checkedAt};
+}
+
 export function makeWorker(assets){
  return {async fetch(req,env){
   const u=new URL(req.url);
   if(!env?.CATALOG||!/^[a-f0-9]{64}$/.test(env.GUEST_PASSWORD_SHA256||'')||typeof env.CATALOG_SYNC_KEY!=='string'||env.CATALOG_SYNC_KEY.length<32||env.GUEST_PASSWORD_SHA256===env.CATALOG_SYNC_KEY)return response('Katalog zatím není nastaven.',503);
   try{
    if(u.pathname==='/api/sync')return await ingest(req,env);
+   if(u.pathname==='/api/refill'&&req.method==='GET'){
+    const stamp=req.headers.get('x-catalog-timestamp'),sig=req.headers.get('x-catalog-signature');
+    if(!/^\d{10}$/.test(stamp||'')||Math.abs(Date.now()/1000-Number(stamp))>300||!/^[a-f0-9]{64}$/.test(sig||''))return response('Not found',404);
+    const key=await crypto.subtle.importKey('raw',enc.encode(env.CATALOG_SYNC_KEY),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+    if(!await crypto.subtle.verify('HMAC',key,unhex(sig),enc.encode('refill-status:v1:'+stamp)))return response('Not found',404);
+    return json(await refillStatus(env.CATALOG));
+   }
    if(u.pathname==='/login')return await login(req,env,u);
    if(u.pathname==='/login.css'&&req.method==='GET'){
     const a=assets['/login.css'];
     return a?response(Uint8Array.from(atob(a[1]),c=>c.charCodeAt(0)),200,{'Content-Type':a[0]}):response('Not found',404);
    }
    if(!await session(req,env))return u.pathname==='/'&&req.method==='GET'?loginPage():json({error:'login_required'},401);
+   if(u.pathname==='/api/refill'&&req.method==='POST'){
+    if(!sameSitePost(req,u)||req.headers.get('content-type')!=='application/json')return response('Not found',404);
+    return json(await markRefill(env.CATALOG),202);
+   }
    if(u.pathname==='/logout'&&sameSitePost(req,u))return response(null,303,{Location:'/', 'Set-Cookie':cookie('',0)});
    if(!['GET','HEAD'].includes(req.method))return response('Method not allowed',405);
    if(u.pathname==='/api/catalog'){

@@ -41,21 +41,59 @@ function dailySummary(x){
  if(!x.daily)return '';
  return `<div class="daily-margin"><strong>Odhad zisku +${money.format(x.margin)}</strong><span>Nákup celkem ${money.format(x.buyTotal)} · odhad prodeje ${money.format(x.saleEstimate)} · další náklady ${money.format(x.saleCosts)}</span><a href="${attr(x.soldComparison)}" rel="noopener noreferrer" target="_blank">Prodaný srovnatelný kus</a><span>${attr(x.comparisonNote)}</span></div>`;
 }
+const initialListings=[...data];
+let batch=[], batchSize=10, feedReady=false, feedBusy=false, feedRevision='', refillState='', lastRefill=0;
+function visibleBatch(deck){
+ const byId=new Map(deck.map(x=>[itemNumber(x.id),x]));
+ batch=batch.filter(id=>byId.has(id));
+ if(!batch.length)batch=deck.slice(0,batchSize).map(x=>itemNumber(x.id));
+ return batch.map(id=>byId.get(id));
+}
+async function requestRefill(){
+ if(!feedReady||Date.now()-lastRefill<45*60e3||document.hidden)return;
+ lastRefill=Date.now();
+ try{
+  const response=await fetch('/api/refill',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}'});
+  if(!response.ok)throw Error('refill');
+  refillState='Další výběr je ve frontě. Jakmile budou nové nabídky ověřené, objeví se tu samy.';
+ }catch{
+  lastRefill=Date.now()-44*60e3;
+  refillState='Požadavek se teď nepodařilo odeslat. Web to zkusí znovu.';
+ }
+ const status=$('refill-status');if(status)status.textContent=refillState;
+}
 async function loadDaily(){
+ if(feedBusy)return;
+ feedBusy=true;
  try{
   const response=await fetch('/api/catalog',{cache:'no-store'});if(!response.ok)return;
   const result=await response.json();
   if(result.checkedAt){$('daily-check').textContent='Poslední denní kontrola: '+new Intl.DateTimeFormat('cs-CZ',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Prague'}).format(new Date(result.checkedAt))+' · tipy k prověření jsou označené.';}
   const listings=[...(Array.isArray(result.items)?result.items:[]),...(Array.isArray(result.leads)?result.leads:[])];
-  if(!listings.length)return;
-  const numbers=new Set(listings.map(x=>x.id.split('-')[0]));
-  const savedBase=data.filter(x=>!numbers.has(x.id.split('-')[0]));
+  const revision=JSON.stringify(listings);
+  if(feedReady&&feedRevision===revision){if(mode==='swipe'&&queue(data).length<=2)void requestRefill();return;}
+  if(!feedReady&&!history.length)batch=[];
+  feedReady=true;feedRevision=revision;
+  const numbers=new Set(listings.map(x=>itemNumber(x.id)));
+  const savedBase=initialListings.filter(x=>!numbers.has(itemNumber(x.id)));
+  const existing=new Set(savedBase.map(x=>itemNumber(x.id)));
+  for(const x of data)if(!numbers.has(itemNumber(x.id))&&!existing.has(itemNumber(x.id))&&fav.has(itemNumber(x.id))){
+   existing.add(itemNumber(x.id));
+   savedBase.push({...x,sold:true,savedArchive:true,date:'Uložený kousek · dostupnost znovu ověř na Vinted'});
+  }
   const next=listings.map(x=>({...x,date:'Denní výběr · '+new Intl.DateTimeFormat('cs-CZ',{dateStyle:'medium',timeZone:'Europe/Prague'}).format(new Date(x.verifiedAt)),sold:false,daily:!x.lead,mark:'DO',remotePhotos:x.photos}));
   data.splice(0,data.length,...next,...savedBase);
   if(mode==='swipe')renderDeck(); else refresh();
- }catch{/* The initial catalog remains usable if the daily feed is unavailable. */}
+ }catch{/* Keep the last known catalog if the request fails. */}finally{feedBusy=false;}
 }
-function queue(items){return items.filter(x=>!x.sold&&photoFor(x).length&&!fav.has(itemNumber(x.id))&&!skips.has(x.id));}
+function queue(items){
+ const skipped=new Set([...skips].filter(id=>typeof id==='string').map(itemNumber)), seen=new Set();
+ return items.filter(x=>{
+  const id=itemNumber(x.id);
+  if(x.sold||!photoFor(x).length||fav.has(id)||skipped.has(id)||seen.has(id))return false;
+  seen.add(id);return true;
+ });
+}
 function chooseFavorite(id,saved){
  const key=itemNumber(id);
  if(saved)fav.add(key);else fav.delete(key);
@@ -76,14 +114,16 @@ function showMode(next){
 }
 function renderDeck(){
  if(reacting)return;
- const deck=queue(data),x=deck[0];
- $('remaining').textContent='Zbývá: '+deck.length;
+ const available=queue(data),deck=visibleBatch(available),x=deck[0];
+ if(available.length<=2)void requestRefill();
+ $('remaining').textContent='Zbývá v balíčku: '+deck.length;
  $('love').disabled=$('nope').disabled=!x;
  $('undo').disabled=!history.length;
  if(!x){
-  $('deck').innerHTML='<div class="sw-card sw-empty"><h2>Všechny fotky prošlé</h2><p>Oblíbené najdeš nahoře. Přeskočené můžeš vrátit do procházení.</p><div class="actions"><button id="restart">Znovu ukázat přeskočené</button></div></div>';
+  $('deck').innerHTML='<div class="sw-card sw-empty"><h2>Balíček je vyčerpaný</h2><p id="refill-status" role="status">Kontroluji další nabídky…</p><p>Oblíbené zůstávají uložené.</p><div class="actions"><button id="restart">Znovu ukázat přeskočené</button></div></div>';
+  if(refillState)$('refill-status').textContent=refillState;
   $('restart').disabled=!skips.size;
-  $('restart').onclick=()=>{skips.clear();history=[];storeChoices();frame=0;renderDeck();};
+  $('restart').onclick=()=>{skips.clear();history=[];batch=[];storeChoices();frame=0;renderDeck();};
   return;
  }
  const gallery=photoFor(x);frame=Math.min(Math.max(0,frame),gallery.length-1);
@@ -98,7 +138,7 @@ function renderDeck(){
 }
 function decide(action){
  if(reacting)return;
- const x=queue(data)[0];if(!x)return;
+ const x=visibleBatch(queue(data))[0];if(!x)return;
  const card=$('deck').querySelector('.sw-card');
  const photo=card?.querySelector('.sw-photo');
  const like=action==='like';
@@ -137,10 +177,12 @@ if(typeof document!=='undefined'){
  $('cards').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return; if(b.dataset.fav){const id=b.dataset.fav;chooseFavorite(id,!fav.has(itemNumber(id))); refresh();const next=document.querySelector('[data-fav="'+id+'"]');(next||$('saved')).focus();} if(b.dataset.calc){const x=data.find(item=>item.id===b.dataset.calc);$('calc-name').textContent=x.name+' · '+money.format(x.price)+' bez dopravy';$('buy').value='';$('sell').value='';$('fees').value=0;calc();$('calc').showModal();}});
  for(const m of ['swipe','liked','all'])$('mode-'+m).onclick=()=>showMode(m);
  $('nope').onclick=()=>decide('skip');$('love').onclick=()=>decide('like');
- $('undo').onclick=()=>{if(reacting)return;const last=history.pop();if(!last)return;if(last.action==='like')chooseFavorite(last.id,false);else skips.delete(last.id);frame=0;storeChoices();renderDeck();$('sw-status').textContent='Poslední volba vrácena.';};
+ $('undo').onclick=()=>{if(reacting)return;const last=history.pop();if(!last)return;if(last.action==='like')chooseFavorite(last.id,false);else skips.delete(last.id);batch=[itemNumber(last.id),...batch.filter(id=>id!==itemNumber(last.id))].slice(0,batchSize);frame=0;storeChoices();renderDeck();$('sw-status').textContent='Poslední volba vrácena.';};
  document.addEventListener('keydown',e=>{if($('photo-dialog').open||mode!=='swipe'||e.repeat||e.ctrlKey||e.altKey||e.metaKey||!['ArrowLeft','ArrowRight'].includes(e.key))return;e.preventDefault();decide(e.key==='ArrowRight'?'like':'skip');});
  document.addEventListener('click',e=>{const b=e.target.closest('button.listing-copy');if(b)copyListing(b);});
  installZoom();storeChoices();showMode('swipe');loadDaily();
+ window.setInterval(()=>{if(!document.hidden&&mode==='swipe')void loadDaily();},30000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void loadDaily();});
 }
 
 function installZoom(){
